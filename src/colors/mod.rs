@@ -6,3 +6,7 @@ pub(crate) mod green;
 pub(crate) mod cyan;
 pub(crate) mod blue;
 pub(crate) mod magenta;
+pub(crate) mod turquoise;
+pub(crate) mod ocean;
+pub(crate) mod violet;
+pub(crate) mod raspberry;

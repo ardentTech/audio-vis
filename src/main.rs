@@ -4,23 +4,23 @@
 mod display;
 mod color;
 mod patterns;
-mod curves;
 mod vis;
 mod colors;
+mod encoder;
 
 use core::cell::RefCell;
-use defmt::{debug, unwrap};
+use defmt::{debug, info, unwrap};
 #[allow(unused_imports)]
 use {defmt_rtt as _, panic_probe as _};
 use embassy_executor::Spawner;
-use embassy_rp::adc::{Adc, Async, Channel, Config, InterruptHandler};
+use embassy_rp::adc::{self, Adc, Async, Channel, Config};
 use embassy_rp::{bind_interrupts, clocks, pac, pio, Peri};
 use embassy_rp::aon_timer::{AlarmWakeMode, AonTimer, ClockSource};
-use embassy_rp::gpio::Pull;
+use embassy_rp::gpio::{Input, Pull};
 use embassy_rp::interrupt::typelevel::Handler;
-use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0, PIO1};
+use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIN_16, PIO0, PIO1};
 use embassy_rp::pio::Pio;
-use embassy_rp::pio_programs::rotary_encoder::{Direction, PioEncoder, PioEncoderProgram};
+// use embassy_rp::pio_programs::rotary_encoder::{Direction, PioEncoder, PioEncoderProgram};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel;
@@ -28,6 +28,7 @@ use embassy_sync::signal::Signal;
 use microfft::Complex32;
 use rp_hub75::{on_dma_irq, Hub75Pins16, Hub75, Hub75Config, hub75_descriptors};
 use crate::display::{Fb, PANEL_CLOCK_HZ, PANEL_WIDTH};
+use crate::encoder::{Direction, RotaryEncoder};
 use crate::vis::{FullHeightVis, Vis};
 
 /// The driver's frame-boundary work, in the DMA interrupt.
@@ -74,7 +75,7 @@ static DRAW_AMPLITUDES_HANDLER: Signal<CriticalSectionRawMutex, DrawSamples> = S
 static VIS: Mutex<CriticalSectionRawMutex, RefCell<Option<Vis>>> = Mutex::new(RefCell::new(None));
 
 bind_interrupts!(struct Irqs {
-    ADC_IRQ_FIFO => InterruptHandler;
+    ADC_IRQ_FIFO => adc::InterruptHandler;
     DMA_IRQ_0 => DmaIrqHandler;
     PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
     PIO1_IRQ_0 => pio::InterruptHandler<PIO1>;
@@ -182,28 +183,16 @@ async fn orchestration_task() {
 }
 
 #[embassy_executor::task]
-async fn bottom_encoder_task(
-    mut encoder: PioEncoder<'static, PIO1, 0>,
-    aon: AonTimer<'static>
+async fn btm_encoder_task(
+    clk: Input<'static>,
+    data: Input<'static>,
 ) {
-    let mut last_cw: u64 = 0;
-    let mut last_ccw: u64= 0;
-
+    let mut rot_enc = RotaryEncoder::new(clk, data);
     loop {
-        match encoder.read().await {
-            Direction::Clockwise => {
-                let now = aon.now();
-                if (now - last_cw) > 500 {
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_bottom_color());
-                    last_cw = now;
-                }
-            },
-            Direction::CounterClockwise => {
-                let now = aon.now();
-                if (now - last_ccw) > 500 {
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_bottom_color());
-                    last_ccw = now;
-                }
+        if let Some(dir) = rot_enc.debounce().await {
+            match dir {
+                Direction::Clockwise => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_bottom_color()),
+                Direction::CounterClockwise => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_bottom_color()),
             }
         }
     }
@@ -211,15 +200,15 @@ async fn bottom_encoder_task(
 
 #[embassy_executor::task]
 async fn top_encoder_task(
-    mut encoder: PioEncoder<'static, PIO1, 1>,
+    clk: Input<'static>,
+    data: Input<'static>,
 ) {
+    let mut rot_enc = RotaryEncoder::new(clk, data);
     loop {
-        match encoder.read().await {
-            Direction::Clockwise => {
-                VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_top_color());
-            },
-            Direction::CounterClockwise => {
-                VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_top_color());
+        if let Some(dir) = rot_enc.debounce().await {
+            match dir {
+                Direction::Clockwise => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_top_color()),
+                Direction::CounterClockwise => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_top_color()),
             }
         }
     }
@@ -250,23 +239,7 @@ async fn main(spawner: Spawner) {
     let pin = Channel::new_pin(p.PIN_26, Pull::Up);
     spawner.spawn(unwrap!(samples_read_task(adc, pin)));
 
-    let Pio {
-        mut common, sm0, sm1, ..
-    } = Pio::new(p.PIO1, Irqs);
-    let prg = PioEncoderProgram::new(&mut common);
-    let bottom_encoder = PioEncoder::new(&mut common, sm0, p.PIN_16, p.PIN_17, &prg);
-    let top_encoder = PioEncoder::new(&mut common, sm1, p.PIN_18, p.PIN_19, &prg);
-
-    // Configure the AON Timer with XOSC at 12 MHz
-    let config = embassy_rp::aon_timer::Config {
-        clock_source: ClockSource::Xosc,
-        clock_freq_khz: 12000,
-        alarm_wake_mode: AlarmWakeMode::WfiOnly,
-    };
-
-    let mut aon = AonTimer::new(p.POWMAN, Irqs, config);
-    aon.set_counter(0);
-    aon.start();
-    spawner.spawn(bottom_encoder_task(bottom_encoder, aon).unwrap());
-    spawner.spawn(top_encoder_task(top_encoder).unwrap());
+    // rotary encoders
+    spawner.spawn(btm_encoder_task(Input::new(p.PIN_16, Pull::Up), Input::new(p.PIN_17, Pull::Up)).unwrap());
+    spawner.spawn(top_encoder_task(Input::new(p.PIN_18, Pull::Up), Input::new(p.PIN_19, Pull::Up)).unwrap());
 }
