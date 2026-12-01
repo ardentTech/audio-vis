@@ -7,30 +7,37 @@ mod patterns;
 mod vis;
 mod colors;
 mod encoder;
+mod button;
 
 use core::cell::RefCell;
-use defmt::{debug, info, unwrap};
+use defmt::{debug, unwrap};
 #[allow(unused_imports)]
 use {defmt_rtt as _, panic_probe as _};
 use embassy_executor::Spawner;
 use embassy_rp::adc::{self, Adc, Async, Channel, Config};
 use embassy_rp::{bind_interrupts, clocks, pac, pio, Peri};
-use embassy_rp::aon_timer::{AlarmWakeMode, AonTimer, ClockSource};
 use embassy_rp::gpio::{Input, Pull};
 use embassy_rp::interrupt::typelevel::Handler;
-use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIN_16, PIO0, PIO1};
+use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0, PIO1};
 use embassy_rp::pio::Pio;
-// use embassy_rp::pio_programs::rotary_encoder::{Direction, PioEncoder, PioEncoderProgram};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Ticker};
+use embassy_time::Duration;
 use microfft::Complex32;
 use rp_hub75::{on_dma_irq, Hub75Pins16, Hub75, Hub75Config, hub75_descriptors};
+use crate::button::Debouncer;
 use crate::display::{Fb, PANEL_CLOCK_HZ, PANEL_WIDTH};
 use crate::encoder::{Direction, RotaryEncoder};
 use crate::vis::{FullHeightVis, Vis};
+
+
+#[derive(Clone, Copy, Debug)]
+enum Pec11 {
+    Right,
+    Left,
+}
 
 /// The driver's frame-boundary work, in the DMA interrupt.
 struct DmaIrqHandler;
@@ -62,6 +69,9 @@ struct DrawSamples([Complex32; PANEL_WIDTH]);
 
 
 enum Event {
+    ButtonPressed(Pec11),
+    EncoderRotatedCW(Pec11),
+    EncoderRotatedCCW(Pec11),
     SamplesRead([f32; MIC_SAMPLE_BLOCK_SIZE]),
     SamplesProcessed([Complex32; PANEL_WIDTH]),
 }
@@ -70,9 +80,6 @@ enum Event {
 static EVENT_CHANNEL: channel::Channel<CriticalSectionRawMutex, Event, 10> = channel::Channel::new();
 static PROCESS_SAMPLES_HANDLER: Signal<CriticalSectionRawMutex, ProcessSamples> = Signal::new();
 static DRAW_AMPLITUDES_HANDLER: Signal<CriticalSectionRawMutex, DrawSamples> = Signal::new();
-
-// TODO active color pattern
-
 static VIS: Mutex<CriticalSectionRawMutex, RefCell<Option<Vis>>> = Mutex::new(RefCell::new(None));
 
 bind_interrupts!(struct Irqs {
@@ -132,12 +139,6 @@ async fn display_task(
     let fb0: &'static mut Fb = mk_static!(Fb, Fb::new());
     let fb1: &'static mut Fb = mk_static!(Fb, Fb::new());
 
-    // The framebuffers' addresses, taken before they move into the driver. The
-    // alignment does not change the picture; the log is where it is checked.
-    // let fb0_addr = fb0 as *const Fb as usize;
-    // let fb1_addr = fb1 as *const Fb as usize;
-
-
     let hub75 = Hub75::new(
         pio,
         dma_ch0,
@@ -173,6 +174,26 @@ async fn orchestration_task() {
 
     loop {
         match receiver.receive().await {
+            Event::ButtonPressed(pec11) => match pec11 {
+                Pec11::Right => {}
+                Pec11::Left => {}
+            },
+            Event::EncoderRotatedCW(pec11) => match pec11 {
+                Pec11::Right => {
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_bottom_color())
+                }
+                Pec11::Left => {
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_top_color())
+                }
+            }
+            Event::EncoderRotatedCCW(pec11) => match pec11 {
+                Pec11::Right => {
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_bottom_color())
+                }
+                Pec11::Left => {
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_top_color())
+                }
+            }
             Event::SamplesRead(samples) => {
                 PROCESS_SAMPLES_HANDLER.signal(ProcessSamples(samples));
             }
@@ -183,49 +204,42 @@ async fn orchestration_task() {
     }
 }
 
-// TODO find way to abstract encoder task
-
 #[embassy_executor::task]
-async fn btm_encoder_task(
-    clk: Input<'static>,
-    data: Input<'static>,
+async fn button_task(
+    input: Input<'static>,
+    debounce_duration: Duration,
+    button: Pec11
 ) {
-    let mut rot_enc = RotaryEncoder::new(clk, data);
+    debug!("button_task");
+    let mut btn = Debouncer::new(input, debounce_duration);
+    let sender = EVENT_CHANNEL.sender();
 
     loop {
-        if let Some(dir) = rot_enc.read_with_debounce().await {
-            match dir {
-                Direction::Clockwise => {
-                    debug!("btm clockwise");
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_bottom_color())
-                },
-                Direction::CounterClockwise => {
-                    debug!("btm counter-clockwise");
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_bottom_color())
-                },
-            }
-        }
+        btn.debounce().await;
+        sender.send(Event::ButtonPressed(button)).await;
     }
 }
 
+// TODO can button_task and encoder_task be combined?
+
 #[embassy_executor::task]
-async fn top_encoder_task(
+async fn encoder_task(
     clk: Input<'static>,
     data: Input<'static>,
+    pec11: Pec11
 ) {
+    debug!("encoder_task");
     let mut rot_enc = RotaryEncoder::new(clk, data);
+    let sender = EVENT_CHANNEL.sender();
 
     loop {
         if let Some(dir) = rot_enc.read_with_debounce().await {
-            //info!("top: {:?}", dir);
             match dir {
                 Direction::Clockwise => {
-                    debug!("top clockwise");
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_top_color())
+                    sender.send(Event::EncoderRotatedCW(pec11)).await;
                 },
                 Direction::CounterClockwise => {
-                    debug!("top counter-clockwise");
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_top_color())
+                    sender.send(Event::EncoderRotatedCCW(pec11)).await;
                 },
             }
         }
@@ -258,6 +272,10 @@ async fn main(spawner: Spawner) {
     spawner.spawn(unwrap!(samples_read_task(adc, pin)));
 
     // rotary encoders
-    spawner.spawn(btm_encoder_task(Input::new(p.PIN_16, Pull::Up), Input::new(p.PIN_17, Pull::Up)).unwrap());
-    spawner.spawn(top_encoder_task(Input::new(p.PIN_18, Pull::Up), Input::new(p.PIN_19, Pull::Up)).unwrap());
+    spawner.spawn(encoder_task(Input::new(p.PIN_16, Pull::Up), Input::new(p.PIN_17, Pull::Up), Pec11::Right).unwrap());
+    spawner.spawn(encoder_task(Input::new(p.PIN_18, Pull::Up), Input::new(p.PIN_19, Pull::Up), Pec11::Left).unwrap());
+
+    // push buttons
+    spawner.spawn(button_task(Input::new(p.PIN_20, Pull::Up), Duration::from_millis(20), Pec11::Right).unwrap());
+    spawner.spawn(button_task(Input::new(p.PIN_21, Pull::Up), Duration::from_millis(20), Pec11::Left).unwrap());
 }
