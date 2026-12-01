@@ -25,6 +25,7 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel;
 use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Ticker};
 use microfft::Complex32;
 use rp_hub75::{on_dma_irq, Hub75Pins16, Hub75, Hub75Config, hub75_descriptors};
 use crate::display::{Fb, PANEL_CLOCK_HZ, PANEL_WIDTH};
@@ -182,17 +183,26 @@ async fn orchestration_task() {
     }
 }
 
+// TODO find way to abstract encoder task
+
 #[embassy_executor::task]
 async fn btm_encoder_task(
     clk: Input<'static>,
     data: Input<'static>,
 ) {
     let mut rot_enc = RotaryEncoder::new(clk, data);
+
     loop {
-        if let Some(dir) = rot_enc.debounce().await {
+        if let Some(dir) = rot_enc.read_with_debounce().await {
             match dir {
-                Direction::Clockwise => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_bottom_color()),
-                Direction::CounterClockwise => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_bottom_color()),
+                Direction::Clockwise => {
+                    debug!("btm clockwise");
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_bottom_color())
+                },
+                Direction::CounterClockwise => {
+                    debug!("btm counter-clockwise");
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_bottom_color())
+                },
             }
         }
     }
@@ -204,11 +214,19 @@ async fn top_encoder_task(
     data: Input<'static>,
 ) {
     let mut rot_enc = RotaryEncoder::new(clk, data);
+
     loop {
-        if let Some(dir) = rot_enc.debounce().await {
+        if let Some(dir) = rot_enc.read_with_debounce().await {
+            //info!("top: {:?}", dir);
             match dir {
-                Direction::Clockwise => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_top_color()),
-                Direction::CounterClockwise => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_top_color()),
+                Direction::Clockwise => {
+                    debug!("top clockwise");
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_top_color())
+                },
+                Direction::CounterClockwise => {
+                    debug!("top counter-clockwise");
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_top_color())
+                },
             }
         }
     }
