@@ -23,11 +23,13 @@ fn map_range(a: i32, in_min: i32, in_max: i32, out_min: i32, out_max: i32) -> i3
 }
 
 trait MatrixVis<const T: usize> {
+    fn bottom_color(&mut self, color: Color);
     fn draw(&self, fb: &mut Fb, samples: [Complex32; T]);
     fn next_bottom_color(&mut self);
     fn prev_bottom_color(&mut self);
     fn next_top_color(&mut self);
     fn prev_top_color(&mut self);
+    fn top_color(&mut self, color: Color);
 }
 
 #[derive(Debug)]
@@ -45,6 +47,10 @@ impl Default for FullHeightVis {
 }
 
 impl MatrixVis<PANEL_WIDTH> for FullHeightVis {
+
+    fn bottom_color(&mut self, color: Color) {
+        self.bottom_color = color;
+    }
 
     fn draw(&self, fb: &mut Fb, samples: [Complex32; PANEL_WIDTH]) {
         // TODO can abstract away the next two lines?
@@ -74,6 +80,10 @@ impl MatrixVis<PANEL_WIDTH> for FullHeightVis {
     fn prev_top_color(&mut self) {
         self.top_color = previous_cycle(&self.top_color);
     }
+
+    fn top_color(&mut self, color: Color) {
+        self.top_color = color;
+    }
 }
 
 pub(crate) enum Vis {
@@ -81,6 +91,12 @@ pub(crate) enum Vis {
 }
 
 impl Vis {
+    pub(crate) fn bottom_color(&mut self, color: Color) {
+        match self {
+            Vis::FullHeight(vis) => vis.bottom_color(color),
+        }
+    }
+
     pub(crate) fn draw(&mut self, fb: &mut Fb, samples: [Complex32; PANEL_WIDTH]) {
         match self {
             Vis::FullHeight(vis) => vis.draw(fb, samples),
@@ -108,6 +124,12 @@ impl Vis {
     pub(crate) fn prev_top_color(&mut self) {
         match self {
             Vis::FullHeight(vis) => vis.prev_top_color(),
+        }
+    }
+
+    pub(crate) fn top_color(&mut self, color: Color) {
+        match self {
+            Vis::FullHeight(vis) => vis.top_color(color),
         }
     }
 }

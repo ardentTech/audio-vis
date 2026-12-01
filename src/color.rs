@@ -1,5 +1,6 @@
 use embedded_graphics::pixelcolor::Rgb888;
 use enum_iterator::Sequence;
+use crate::color::Color::{Blue, Cyan, Green, Magenta, Ocean, Orange, Raspberry, Red, SpringGreen, Turquoise, Violet, Yellow};
 use crate::colors::red::*;
 use crate::colors::orange::*;
 use crate::colors::yellow::*;
@@ -13,21 +14,54 @@ use crate::colors::ocean::*;
 use crate::colors::violet::*;
 use crate::colors::raspberry::*;
 
+const RED: isize = 0;
+const ORANGE: isize = 1;
+const YELLOW: isize = 2;
+const SPRING_GREEN: isize = 3;
+const GREEN: isize = 4;
+const TURQUOISE: isize = 5;
+const CYAN: isize = 6;
+const OCEAN: isize = 7;
+const BLUE: isize = 8;
+const VIOLET: isize = 9;
+const MAGENTA: isize = 10;
+const RASPBERRY: isize = 11;
+
+
 #[derive(Copy, Clone, Debug, Default, Sequence)]
 pub(crate) enum Color {
     #[default]
-    Red,
-    Orange,
-    Yellow,
-    SpringGreen,
-    Green,
-    Turquoise,
-    Cyan,
-    Ocean,
-    Blue,
-    Violet,
-    Magenta,
-    Raspberry,
+    Red = RED,
+    Orange = ORANGE,
+    Yellow = YELLOW,
+    SpringGreen = SPRING_GREEN,
+    Green = GREEN,
+    Turquoise = TURQUOISE,
+    Cyan = CYAN,
+    Ocean = OCEAN,
+    Blue = BLUE,
+    Violet = VIOLET,
+    Magenta = MAGENTA,
+    Raspberry = RASPBERRY,
+}
+
+impl From<u8> for Color {
+    fn from(value: u8) -> Self {
+        match value as isize {
+            RED => Red,
+            ORANGE => Orange,
+            YELLOW => Yellow,
+            SPRING_GREEN => SpringGreen,
+            GREEN => Green,
+            TURQUOISE => Turquoise,
+            CYAN => Cyan,
+            OCEAN => Ocean,
+            BLUE => Blue,
+            VIOLET => Violet,
+            MAGENTA => Magenta,
+            _ => Raspberry,
+        }
+    }
 }
 
 pub(crate) static LINEAR_INTERPOLATION: [[[Rgb888; 32]; 12]; 12] = [

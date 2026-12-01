@@ -18,8 +18,9 @@ use embassy_rp::adc::{self, Adc, Async, Channel, Config};
 use embassy_rp::{bind_interrupts, clocks, pac, pio, Peri};
 use embassy_rp::gpio::{Input, Pull};
 use embassy_rp::interrupt::typelevel::Handler;
-use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0, PIO1};
+use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0, PIO1, TRNG};
 use embassy_rp::pio::Pio;
+use embassy_rp::trng::Trng;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel;
@@ -28,6 +29,7 @@ use embassy_time::Duration;
 use microfft::Complex32;
 use rp_hub75::{on_dma_irq, Hub75Pins16, Hub75, Hub75Config, hub75_descriptors};
 use crate::button::Debouncer;
+use crate::color::Color;
 use crate::display::{Fb, PANEL_CLOCK_HZ, PANEL_WIDTH};
 use crate::encoder::{Direction, RotaryEncoder};
 use crate::vis::{FullHeightVis, Vis};
@@ -88,6 +90,7 @@ bind_interrupts!(struct Irqs {
     PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
     PIO1_IRQ_0 => pio::InterruptHandler<PIO1>;
     POWMAN_IRQ_TIMER => embassy_rp::aon_timer::InterruptHandler;
+    TRNG_IRQ => embassy_rp::trng::InterruptHandler<TRNG>;
 });
 
 #[embassy_executor::task]
@@ -168,31 +171,30 @@ async fn display_task(
 }
 
 #[embassy_executor::task]
-async fn orchestration_task() {
+async fn orchestration_task(mut trng: Trng<'static, TRNG>) {
     debug!("orchestration_task");
     let receiver = EVENT_CHANNEL.receiver();
+    // A buffer to collect random bytes in.
+    // TODO how long should this be?
+    let mut randomness = [0u8; 32];
 
     loop {
         match receiver.receive().await {
-            Event::ButtonPressed(pec11) => match pec11 {
-                Pec11::Right => {}
-                Pec11::Left => {}
+            Event::ButtonPressed(pec11) => {
+                trng.fill_bytes(&mut randomness).await; // % 11
+                let color = Color::from(trng.blocking_next_u32() as u8);
+                match pec11 {
+                    Pec11::Right => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().bottom_color(color)),
+                    Pec11::Left => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().top_color(color)),
+                }
             },
             Event::EncoderRotatedCW(pec11) => match pec11 {
-                Pec11::Right => {
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_bottom_color())
-                }
-                Pec11::Left => {
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_top_color())
-                }
+                Pec11::Right => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_bottom_color()),
+                Pec11::Left => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_top_color()),
             }
             Event::EncoderRotatedCCW(pec11) => match pec11 {
-                Pec11::Right => {
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_bottom_color())
-                }
-                Pec11::Left => {
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_top_color())
-                }
+                Pec11::Right => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_bottom_color()),
+                Pec11::Left => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_top_color()),
             }
             Event::SamplesRead(samples) => {
                 PROCESS_SAMPLES_HANDLER.signal(ProcessSamples(samples));
@@ -252,7 +254,8 @@ async fn main(spawner: Spawner) {
 
     VIS.lock(|v| v.borrow_mut().replace(Vis::FullHeight(FullHeightVis::default())));
 
-    spawner.spawn(unwrap!(orchestration_task()));
+    let trng = Trng::new(p.TRNG, Irqs, embassy_rp::trng::Config::default());
+    spawner.spawn(unwrap!(orchestration_task(trng)));
 
     // The PIO is built first: embassy makes a PIO pin from it.
     let mut pio = Pio::new(p.PIO0, Irqs);
