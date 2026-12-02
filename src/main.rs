@@ -3,7 +3,6 @@
 
 mod display;
 mod color;
-mod patterns;
 mod vis;
 mod colors;
 mod encoder;
@@ -15,12 +14,12 @@ use defmt::{debug, unwrap};
 use {defmt_rtt as _, panic_probe as _};
 use embassy_executor::Spawner;
 use embassy_rp::adc::{self, Adc, Async, Channel, Config};
-use embassy_rp::{bind_interrupts, clocks, pac, pio, Peri};
+use embassy_rp::{bind_interrupts, clocks, pac, pio, Peri, aon_timer};
+use embassy_rp::aon_timer::{AlarmWakeMode, AonTimer, ClockSource};
 use embassy_rp::gpio::{Input, Pull};
 use embassy_rp::interrupt::typelevel::Handler;
-use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0, PIO1, TRNG};
+use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0, TRNG};
 use embassy_rp::pio::Pio;
-use embassy_rp::trng::Trng;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel;
@@ -88,7 +87,6 @@ bind_interrupts!(struct Irqs {
     ADC_IRQ_FIFO => adc::InterruptHandler;
     DMA_IRQ_0 => DmaIrqHandler;
     PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
-    PIO1_IRQ_0 => pio::InterruptHandler<PIO1>;
     POWMAN_IRQ_TIMER => embassy_rp::aon_timer::InterruptHandler;
     TRNG_IRQ => embassy_rp::trng::InterruptHandler<TRNG>;
 });
@@ -171,18 +169,17 @@ async fn display_task(
 }
 
 #[embassy_executor::task]
-async fn orchestration_task(mut trng: Trng<'static, TRNG>) {
+async fn orchestration_task(mut aon: AonTimer<'static>) {
     debug!("orchestration_task");
     let receiver = EVENT_CHANNEL.receiver();
-    // A buffer to collect random bytes in.
-    // TODO how long should this be?
-    let mut randomness = [0u8; 32];
+    aon.set_counter(0);
+    aon.start();
 
     loop {
         match receiver.receive().await {
             Event::ButtonPressed(pec11) => {
-                trng.fill_bytes(&mut randomness).await; // % 11
-                let color = Color::from(trng.blocking_next_u32() as u8);
+
+                let color = Color::from((aon.now() % 11) as u8);
                 match pec11 {
                     Pec11::Right => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().bottom_color(color)),
                     Pec11::Left => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().top_color(color)),
@@ -206,7 +203,7 @@ async fn orchestration_task(mut trng: Trng<'static, TRNG>) {
     }
 }
 
-#[embassy_executor::task]
+#[embassy_executor::task(pool_size = 2)]
 async fn button_task(
     input: Input<'static>,
     debounce_duration: Duration,
@@ -224,7 +221,7 @@ async fn button_task(
 
 // TODO can button_task and encoder_task be combined?
 
-#[embassy_executor::task]
+#[embassy_executor::task(pool_size = 2)]
 async fn encoder_task(
     clk: Input<'static>,
     data: Input<'static>,
@@ -254,8 +251,13 @@ async fn main(spawner: Spawner) {
 
     VIS.lock(|v| v.borrow_mut().replace(Vis::FullHeight(FullHeightVis::default())));
 
-    let trng = Trng::new(p.TRNG, Irqs, embassy_rp::trng::Config::default());
-    spawner.spawn(unwrap!(orchestration_task(trng)));
+    let config = aon_timer::Config {
+        clock_source: ClockSource::Xosc,
+        clock_freq_khz: 12000,
+        alarm_wake_mode: AlarmWakeMode::WfiOnly,
+    };
+    let aon = AonTimer::new(p.POWMAN, Irqs, config);
+    spawner.spawn(unwrap!(orchestration_task(aon)));
 
     // The PIO is built first: embassy makes a PIO pin from it.
     let mut pio = Pio::new(p.PIO0, Irqs);

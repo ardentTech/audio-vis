@@ -1,5 +1,5 @@
 use embedded_graphics::geometry::Point;
-use enum_iterator::{Sequence, next_cycle, previous_cycle};
+use enum_iterator::{next_cycle, previous_cycle};
 use microfft::Complex32;
 use crate::ADC_RESOLUTION;
 use crate::color::{Color, LINEAR_INTERPOLATION};

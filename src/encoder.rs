@@ -29,10 +29,10 @@ impl <'a> RotaryEncoder<'a> {
 
         self.prev_next <<= 2;
         // TODO try switching clk and data line wires
-        if (self.clk.is_high()) {
+        if self.clk.is_high() {
             self.prev_next |= 0x02;
         }
-        if (self.data.is_high()) {
+        if self.data.is_high() {
             self.prev_next |= 0x01;
         }
         self.prev_next &= 0x0f;
@@ -40,10 +40,10 @@ impl <'a> RotaryEncoder<'a> {
         if QUAD_STATES[self.prev_next as usize] == 1 {
             self.store <<= 4;
             self.store |= self.prev_next as u16;
-            if ((self.store & 0xff) == 0x2b) {
+            if (self.store & 0xff) == 0x2b {
                 return Some(CounterClockwise);
             }
-            if ((self.store & 0xff) == 0x17) {
+            if (self.store & 0xff) == 0x17 {
                 return Some(Clockwise);
             }
         }
