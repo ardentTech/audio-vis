@@ -3,7 +3,10 @@ use embassy_futures::select::select;
 use embassy_rp::gpio::Input;
 use crate::encoder::Direction::{Clockwise, CounterClockwise};
 
-// 0: invalid (NOP), 1: valid (CW or CCW)
+// if each index is represented by 4 bits, then the 2 MSB represent the previous state and the 2 LSB
+// represent the next state. the validity of the combination of the two states is encoded as:
+// 0: invalid (NOP)
+// 1: valid (CW or CCW)
 static QUAD_STATES: [u8; 16] = [0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0];
 
 #[derive(Debug, Format)]

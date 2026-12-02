@@ -172,6 +172,8 @@ async fn display_task(
 async fn orchestration_task(mut aon: AonTimer<'static>) {
     debug!("orchestration_task");
     let receiver = EVENT_CHANNEL.receiver();
+
+    // start counter so it can be used for selecting random colors on btn press
     aon.set_counter(0);
     aon.start();
 
@@ -179,19 +181,37 @@ async fn orchestration_task(mut aon: AonTimer<'static>) {
         match receiver.receive().await {
             Event::ButtonPressed(pec11) => {
 
-                let color = Color::from((aon.now() % 11) as u8);
+                let color = Color::from((aon.now() % Color::count() as u64) as u8);
                 match pec11 {
-                    Pec11::Right => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().bottom_color(color)),
-                    Pec11::Left => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().top_color(color)),
+                    Pec11::Right => {
+                        debug!("right PEC11 pressed");
+                        VIS.lock(|v| v.borrow_mut().as_mut().unwrap().bottom_color(color))
+                    },
+                    Pec11::Left => {
+                        debug!("left PEC11 pressed");
+                        VIS.lock(|v| v.borrow_mut().as_mut().unwrap().top_color(color))
+                    },
                 }
             },
             Event::EncoderRotatedCW(pec11) => match pec11 {
-                Pec11::Right => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_bottom_color()),
-                Pec11::Left => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_top_color()),
+                Pec11::Right => {
+                    debug!("right PEC11 rotated CW");
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_bottom_color())
+                },
+                Pec11::Left => {
+                    debug!("left PEC11 rotated CW");
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_top_color())
+                },
             }
             Event::EncoderRotatedCCW(pec11) => match pec11 {
-                Pec11::Right => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_bottom_color()),
-                Pec11::Left => VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_top_color()),
+                Pec11::Right => {
+                    debug!("right PEC11 rotated CCW");
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_bottom_color())
+                },
+                Pec11::Left => {
+                    debug!("left PEC11 rotated CCW");
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_top_color())
+                },
             }
             Event::SamplesRead(samples) => {
                 PROCESS_SAMPLES_HANDLER.signal(ProcessSamples(samples));

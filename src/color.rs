@@ -45,6 +45,12 @@ pub(crate) enum Color {
     Raspberry = RASPBERRY,
 }
 
+impl Color {
+    pub(crate) fn count() -> usize {
+        Color::CARDINALITY
+    }
+}
+
 impl From<u8> for Color {
     fn from(value: u8) -> Self {
         match value as isize {
