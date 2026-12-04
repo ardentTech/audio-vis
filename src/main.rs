@@ -3,10 +3,10 @@
 
 mod display;
 mod color;
-mod vis;
 mod colors;
 mod encoder;
 mod button;
+mod viz;
 
 use core::cell::RefCell;
 use defmt::{debug, unwrap};
@@ -31,8 +31,7 @@ use crate::button::Debouncer;
 use crate::color::Color;
 use crate::display::{Fb, PANEL_CLOCK_HZ, PANEL_WIDTH};
 use crate::encoder::{Direction, RotaryEncoder};
-use crate::vis::{FullHeightVis, Vis};
-
+use crate::viz::Viz;
 
 #[derive(Clone, Copy, Debug)]
 enum Pec11 {
@@ -81,13 +80,13 @@ enum Event {
 static EVENT_CHANNEL: channel::Channel<CriticalSectionRawMutex, Event, 10> = channel::Channel::new();
 static PROCESS_SAMPLES_HANDLER: Signal<CriticalSectionRawMutex, ProcessSamples> = Signal::new();
 static DRAW_AMPLITUDES_HANDLER: Signal<CriticalSectionRawMutex, DrawSamples> = Signal::new();
-static VIS: Mutex<CriticalSectionRawMutex, RefCell<Option<Vis>>> = Mutex::new(RefCell::new(None));
+static VIS: Mutex<CriticalSectionRawMutex, RefCell<Option<Viz>>> = Mutex::new(RefCell::new(None));
 
 bind_interrupts!(struct Irqs {
     ADC_IRQ_FIFO => adc::InterruptHandler;
     DMA_IRQ_0 => DmaIrqHandler;
     PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
-    POWMAN_IRQ_TIMER => embassy_rp::aon_timer::InterruptHandler;
+    POWMAN_IRQ_TIMER => aon_timer::InterruptHandler;
     TRNG_IRQ => embassy_rp::trng::InterruptHandler<TRNG>;
 });
 
@@ -156,7 +155,7 @@ async fn display_task(
 
     loop {
         let samples = DRAW_AMPLITUDES_HANDLER.wait().await;
-        VIS.lock(|v| v.borrow_mut().as_mut().unwrap().draw(fb, samples.0) );
+        VIS.lock(|v| v.borrow_mut().as_mut().unwrap().render(fb, samples.0) );
 
         match hub75.swap(fb) {
             Ok(mut swap) => {
@@ -185,32 +184,32 @@ async fn orchestration_task(mut aon: AonTimer<'static>) {
                 match pec11 {
                     Pec11::Right => {
                         debug!("right PEC11 pressed");
-                        VIS.lock(|v| v.borrow_mut().as_mut().unwrap().bottom_color(color))
+                        VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_b(color))
                     },
                     Pec11::Left => {
                         debug!("left PEC11 pressed");
-                        VIS.lock(|v| v.borrow_mut().as_mut().unwrap().top_color(color))
+                        VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_a(color))
                     },
                 }
             },
             Event::EncoderRotatedCW(pec11) => match pec11 {
                 Pec11::Right => {
                     debug!("right PEC11 rotated CW");
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_bottom_color())
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_b_next())
                 },
                 Pec11::Left => {
                     debug!("left PEC11 rotated CW");
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().next_top_color())
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_a_next())
                 },
             }
             Event::EncoderRotatedCCW(pec11) => match pec11 {
                 Pec11::Right => {
                     debug!("right PEC11 rotated CCW");
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_bottom_color())
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_b_prev())
                 },
                 Pec11::Left => {
                     debug!("left PEC11 rotated CCW");
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().prev_top_color())
+                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_a_prev())
                 },
             }
             Event::SamplesRead(samples) => {
@@ -269,7 +268,7 @@ async fn encoder_task(
 async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
 
-    VIS.lock(|v| v.borrow_mut().replace(Vis::FullHeight(FullHeightVis::default())));
+    VIS.lock(|v| v.borrow_mut().replace(Viz::default()));
 
     let config = aon_timer::Config {
         clock_source: ClockSource::Xosc,
