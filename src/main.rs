@@ -292,7 +292,7 @@ async fn main(spawner: Spawner) {
     spawner.spawn(unwrap!(samples_processing_task()));
 
     let adc = Adc::new(p.ADC, Irqs, Config::default());
-    let pin = Channel::new_pin(p.PIN_26, Pull::Up);
+    let pin = Channel::new_pin(p.PIN_40, Pull::Up);
     spawner.spawn(unwrap!(samples_read_task(adc, pin)));
 
     // rotary encoders

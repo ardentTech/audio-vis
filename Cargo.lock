@@ -1304,8 +1304,7 @@ checksum = "f582261945fa215d40e2988b4df595d11c0908c0fff97a0fe23df766d117b790"
 [[package]]
 name = "rp-hub75"
 version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6af0349beb05a0ebf270cb1d0c96b490195d307eaa2f8b947df9ce20ccf11cdf"
+source = "git+https://github.com/ardentTech/rp-hub75.git?rev=8a6e668#8a6e668a2708f57b43d39a87f391616da6aaec28"
 dependencies = [
  "cortex-m",
  "critical-section",
