@@ -1,9 +1,9 @@
-use crate::MIC_SAMPLE_BLOCK_SIZE;
 use crate::controls::tasks::Control;
-use crate::display::led_matrix::PANEL_WIDTH;
+use crate::display::tasks::PANEL_WIDTH;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel;
 use microfft::Complex32;
+use crate::mic::MIC_SAMPLE_BLOCK_SIZE;
 
 pub(crate) enum Event {
     ButtonPressed(Control),

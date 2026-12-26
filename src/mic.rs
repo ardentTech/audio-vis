@@ -1,6 +1,16 @@
 use defmt::debug;
 use embassy_rp::adc::{Adc, Async, Channel};
-use crate::{Event, EVENT_CHANNEL, MIC_SAMPLE_BLOCK_SIZE, READS_PER_SAMPLE, PROCESS_SAMPLES_HANDLER};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+use crate::{Event, EVENT_CHANNEL};
+use crate::cmd::ProcessSamples;
+use crate::display::tasks::PANEL_WIDTH;
+
+pub(crate) const ADC_RESOLUTION: i32 = 4096;
+pub(crate) const MIC_SAMPLE_BLOCK_SIZE: usize = PANEL_WIDTH * 2;
+pub(crate) const READS_PER_SAMPLE: usize = 96;
+
+pub(crate) static PROCESS_SAMPLES_HANDLER: Signal<CriticalSectionRawMutex, ProcessSamples> = Signal::new();
 
 #[embassy_executor::task]
 pub(crate) async fn samples_read_task(

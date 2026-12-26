@@ -1,2 +1,4 @@
-pub mod led_matrix;
+pub mod tasks;
 pub mod viz;
+pub mod transitions;
+pub mod colors;

@@ -1,11 +1,21 @@
+use core::cell::RefCell;
 use defmt::debug;
 use embassy_rp::{clocks, Peri, pac};
 use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0};
 use embassy_rp::pio::Pio;
+use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
 use rp_hub75::framebuffer::bitplane::plain::DmaFrameBuffer;
 use rp_hub75::framebuffer::compute_rows;
-use rp_hub75::{hub75_descriptors, Hub75, Hub75Config, Hub75Pins16};
-use crate::{DRAW_AMPLITUDES_HANDLER, VIS};
+use rp_hub75::{hub75_descriptors, Hub75, Hub75Config};
+use crate::cmd::DrawSamples;
+use crate::display::viz::Viz;
+
+pub use rp_hub75::{Hub75Pins16, on_dma_irq};
+
+pub(crate) static VIS: Mutex<CriticalSectionRawMutex, RefCell<Option<Viz>>> = Mutex::new(RefCell::new(None));
+pub(crate) static DRAW_AMPLITUDES_HANDLER: Signal<CriticalSectionRawMutex, DrawSamples> = Signal::new();
 
 /// The panel this example is wired to: 64×64, 1/32 scan.
 pub(crate) const PANEL_WIDTH: usize = 64;

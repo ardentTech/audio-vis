@@ -1,21 +1,19 @@
 #![no_std]
 #![no_main]
 
-mod color;
-mod colors;
 mod mic;
 mod event;
 mod controls;
 mod display;
 mod cmd;
 
-use crate::color::Color;
+use crate::cmd::{DrawSamples, ProcessSamples};
 use crate::event::{EVENT_CHANNEL, Event};
-use crate::mic::{samples_processing_task, samples_read_task};
+use crate::mic::{samples_processing_task, samples_read_task, PROCESS_SAMPLES_HANDLER};
 use controls::tasks::{Control, button_task, encoder_task};
-use core::cell::RefCell;
 use defmt::{debug, unwrap};
-use display::led_matrix::{PANEL_WIDTH, display_task};
+use display::colors::Color;
+use display::tasks::{DRAW_AMPLITUDES_HANDLER, VIS, Hub75Pins16, display_task, on_dma_irq};
 use display::viz::Viz;
 use embassy_executor::Spawner;
 use embassy_rp::adc::{self, Adc, Channel, Config};
@@ -25,31 +23,16 @@ use embassy_rp::interrupt::typelevel::Handler;
 use embassy_rp::peripherals::PIO0;
 use embassy_rp::pio::Pio;
 use embassy_rp::{aon_timer, bind_interrupts, pio};
-use embassy_sync::blocking_mutex::Mutex;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::signal::Signal;
 use embassy_time::Duration;
-use rp_hub75::{Hub75Pins16, on_dma_irq};
 #[allow(unused_imports)]
 use {defmt_rtt as _, panic_probe as _};
-use crate::cmd::{DrawSamples, ProcessSamples};
 
-/// The driver's frame-boundary work, in the DMA interrupt.
 struct DmaIrqHandler;
-
 impl Handler<embassy_rp::interrupt::typelevel::DMA_IRQ_0> for DmaIrqHandler {
     unsafe fn on_interrupt() {
         on_dma_irq();
     }
 }
-
-const ADC_RESOLUTION: i32 = 4096;
-const MIC_SAMPLE_BLOCK_SIZE: usize = PANEL_WIDTH * 2;
-const READS_PER_SAMPLE: usize = 96;
-
-static PROCESS_SAMPLES_HANDLER: Signal<CriticalSectionRawMutex, ProcessSamples> = Signal::new();
-static DRAW_AMPLITUDES_HANDLER: Signal<CriticalSectionRawMutex, DrawSamples> = Signal::new();
-static VIS: Mutex<CriticalSectionRawMutex, RefCell<Option<Viz>>> = Mutex::new(RefCell::new(None));
 
 bind_interrupts!(struct Irqs {
     ADC_IRQ_FIFO => adc::InterruptHandler;
@@ -63,7 +46,7 @@ async fn orchestration_task(mut aon: AonTimer<'static>) {
     debug!("orchestration_task");
     let receiver = EVENT_CHANNEL.receiver();
 
-    // start counter so it can be used for selecting random colors on btn press
+    // start counter so it can be used for selecting random transitions on btn press
     aon.set_counter(0);
     aon.start();
 
