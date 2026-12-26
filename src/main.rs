@@ -1,38 +1,29 @@
 #![no_std]
 #![no_main]
 
-mod mic;
-mod event;
 mod controls;
 mod display;
-mod cmd;
+mod orchestration;
+mod mic;
 
-use crate::cmd::{DrawSamples, ProcessSamples};
-use crate::event::{EVENT_CHANNEL, Event};
-use crate::mic::{samples_processing_task, samples_read_task, PROCESS_SAMPLES_HANDLER};
+use crate::display::tasks::display_task;
+use crate::orchestration::tasks::orchestration_task;
 use controls::tasks::{Control, button_task, encoder_task};
-use defmt::{debug, unwrap};
-use display::colors::Color;
-use display::tasks::{DRAW_AMPLITUDES_HANDLER, VIS, Hub75Pins16, display_task, on_dma_irq};
+use defmt::unwrap;
+use display::tasks::{DmaIrqHandler, Hub75Pins16, VIS};
 use display::viz::Viz;
 use embassy_executor::Spawner;
 use embassy_rp::adc::{self, Adc, Channel, Config};
 use embassy_rp::aon_timer::{AlarmWakeMode, AonTimer, ClockSource};
 use embassy_rp::gpio::{Input, Pull};
-use embassy_rp::interrupt::typelevel::Handler;
 use embassy_rp::peripherals::PIO0;
 use embassy_rp::pio::Pio;
 use embassy_rp::{aon_timer, bind_interrupts, pio};
 use embassy_time::Duration;
+use orchestration::event::{EVENT_CHANNEL, Event};
 #[allow(unused_imports)]
 use {defmt_rtt as _, panic_probe as _};
-
-struct DmaIrqHandler;
-impl Handler<embassy_rp::interrupt::typelevel::DMA_IRQ_0> for DmaIrqHandler {
-    unsafe fn on_interrupt() {
-        on_dma_irq();
-    }
-}
+use crate::mic::tasks::{samples_processing_task, samples_read_task};
 
 bind_interrupts!(struct Irqs {
     ADC_IRQ_FIFO => adc::InterruptHandler;
@@ -40,61 +31,6 @@ bind_interrupts!(struct Irqs {
     PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
     POWMAN_IRQ_TIMER => aon_timer::InterruptHandler;
 });
-
-#[embassy_executor::task]
-async fn orchestration_task(mut aon: AonTimer<'static>) {
-    debug!("orchestration_task");
-    let receiver = EVENT_CHANNEL.receiver();
-
-    // start counter so it can be used for selecting random transitions on btn press
-    aon.set_counter(0);
-    aon.start();
-
-    loop {
-        match receiver.receive().await {
-            Event::ButtonPressed(pec11) => {
-
-                let color = Color::from((aon.now() % Color::count() as u64) as u8);
-                match pec11 {
-                    Control::RightEncoder => {
-                        debug!("right PEC11 pressed");
-                        VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_b(color))
-                    },
-                    Control::LeftEncoder => {
-                        debug!("left PEC11 pressed");
-                        VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_a(color))
-                    },
-                }
-            },
-            Event::EncoderRotatedCW(pec11) => match pec11 {
-                Control::RightEncoder => {
-                    debug!("right PEC11 rotated CW");
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_b_next())
-                },
-                Control::LeftEncoder => {
-                    debug!("left PEC11 rotated CW");
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_a_next())
-                },
-            }
-            Event::EncoderRotatedCCW(pec11) => match pec11 {
-                Control::RightEncoder => {
-                    debug!("right PEC11 rotated CCW");
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_b_prev())
-                },
-                Control::LeftEncoder => {
-                    debug!("left PEC11 rotated CCW");
-                    VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_a_prev())
-                },
-            }
-            Event::SamplesRead(samples) => {
-                PROCESS_SAMPLES_HANDLER.signal(ProcessSamples(samples));
-            }
-            Event::SamplesProcessed(samples) => {
-                DRAW_AMPLITUDES_HANDLER.signal(DrawSamples(samples));
-            }
-        }
-    }
-}
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {

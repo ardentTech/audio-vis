@@ -2,15 +2,15 @@ use defmt::debug;
 use embassy_rp::adc::{Adc, Async, Channel};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
-use crate::{Event, EVENT_CHANNEL};
-use crate::cmd::ProcessSamples;
 use crate::display::tasks::PANEL_WIDTH;
+use crate::orchestration::event::{Event, EVENT_CHANNEL};
 
 pub(crate) const ADC_RESOLUTION: i32 = 4096;
+pub(crate) static PROCESS_SAMPLES_HANDLER: Signal<CriticalSectionRawMutex, ProcessSamples> = Signal::new();
 pub(crate) const MIC_SAMPLE_BLOCK_SIZE: usize = PANEL_WIDTH * 2;
 pub(crate) const READS_PER_SAMPLE: usize = 96;
 
-pub(crate) static PROCESS_SAMPLES_HANDLER: Signal<CriticalSectionRawMutex, ProcessSamples> = Signal::new();
+pub(crate) struct ProcessSamples(pub [f32; MIC_SAMPLE_BLOCK_SIZE]);
 
 #[embassy_executor::task]
 pub(crate) async fn samples_read_task(
@@ -33,6 +33,7 @@ pub(crate) async fn samples_read_task(
         samples = [0.0; MIC_SAMPLE_BLOCK_SIZE];
     }
 }
+
 
 #[embassy_executor::task]
 pub(crate) async fn samples_processing_task() {

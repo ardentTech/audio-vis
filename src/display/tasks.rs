@@ -1,18 +1,26 @@
+use crate::display::viz::Viz;
 use core::cell::RefCell;
 use defmt::debug;
-use embassy_rp::{clocks, Peri, pac};
+use embassy_rp::interrupt::typelevel::Handler;
 use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0};
 use embassy_rp::pio::Pio;
+use embassy_rp::{Peri, clocks, pac};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
+use microfft::Complex32;
 use rp_hub75::framebuffer::bitplane::plain::DmaFrameBuffer;
 use rp_hub75::framebuffer::compute_rows;
-use rp_hub75::{hub75_descriptors, Hub75, Hub75Config};
-use crate::cmd::DrawSamples;
-use crate::display::viz::Viz;
+pub(crate) use rp_hub75::{Hub75, Hub75Config, Hub75Pins16, hub75_descriptors, on_dma_irq};
 
-pub use rp_hub75::{Hub75Pins16, on_dma_irq};
+pub(crate) struct DrawSamples(pub [Complex32; PANEL_WIDTH]);
+
+pub(crate) struct DmaIrqHandler;
+impl Handler<embassy_rp::interrupt::typelevel::DMA_IRQ_0> for DmaIrqHandler {
+    unsafe fn on_interrupt() {
+        on_dma_irq();
+    }
+}
 
 pub(crate) static VIS: Mutex<CriticalSectionRawMutex, RefCell<Option<Viz>>> = Mutex::new(RefCell::new(None));
 pub(crate) static DRAW_AMPLITUDES_HANDLER: Signal<CriticalSectionRawMutex, DrawSamples> = Signal::new();
