@@ -1,7 +1,7 @@
+use crate::controls::encoder::Direction::{Clockwise, CounterClockwise};
 use defmt::Format;
 use embassy_futures::select::select;
 use embassy_rp::gpio::Input;
-use crate::encoder::Direction::{Clockwise, CounterClockwise};
 
 // if each index is represented by 4 bits, then the 2 MSB represent the previous state and the 2 LSB
 // represent the next state. the validity of the combination of the two states is encoded as:

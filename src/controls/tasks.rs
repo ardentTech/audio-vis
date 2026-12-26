@@ -1,12 +1,12 @@
+use crate::controls::button::Debouncer;
+use crate::controls::encoder::{Direction, RotaryEncoder};
+use crate::{EVENT_CHANNEL, Event};
 use defmt::debug;
 use embassy_rp::gpio::Input;
 use embassy_time::Duration;
-use crate::button::Debouncer;
-use crate::{EVENT_CHANNEL, Event};
-use crate::encoder::{Direction, RotaryEncoder};
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum UserInput {
+pub(crate) enum Control {
     RightEncoder,
     LeftEncoder,
 }
@@ -15,7 +15,7 @@ pub(crate) enum UserInput {
 pub(crate) async fn button_task(
     input: Input<'static>,
     debounce_duration: Duration,
-    button: UserInput
+    control: Control
 ) {
     debug!("button_task");
     let mut btn = Debouncer::new(input, debounce_duration);
@@ -23,7 +23,7 @@ pub(crate) async fn button_task(
 
     loop {
         btn.debounce().await;
-        sender.send(Event::ButtonPressed(button)).await;
+        sender.send(Event::ButtonPressed(control)).await;
     }
 }
 
@@ -31,7 +31,7 @@ pub(crate) async fn button_task(
 pub(crate) async fn encoder_task(
     clk: Input<'static>,
     data: Input<'static>,
-    pec11: UserInput
+    control: Control
 ) {
     debug!("encoder_task");
     let mut rot_enc = RotaryEncoder::new(clk, data);
@@ -41,10 +41,10 @@ pub(crate) async fn encoder_task(
         if let Some(dir) = rot_enc.read_with_debounce().await {
             match dir {
                 Direction::Clockwise => {
-                    sender.send(Event::EncoderRotatedCW(pec11)).await;
+                    sender.send(Event::EncoderRotatedCW(control)).await;
                 },
                 Direction::CounterClockwise => {
-                    sender.send(Event::EncoderRotatedCCW(pec11)).await;
+                    sender.send(Event::EncoderRotatedCCW(control)).await;
                 },
             }
         }

@@ -1,10 +1,10 @@
+use crate::ADC_RESOLUTION;
+use crate::color::{Color, LERP};
+use crate::display::led_matrix::{Fb, PANEL_HEIGHT, PANEL_WIDTH};
+use crate::display::viz::VizStyle::FullHeightAmplitude;
 use embedded_graphics::geometry::Point;
 use enum_iterator::{next_cycle, previous_cycle};
 use microfft::Complex32;
-use crate::ADC_RESOLUTION;
-use crate::color::{Color, LERP};
-use crate::display::{Fb, PANEL_HEIGHT, PANEL_WIDTH};
-use crate::viz::VizStyle::FullHeightAmplitude;
 
 fn calc_amplitudes(samples: [Complex32; PANEL_WIDTH], out_max: i32) -> [u32; PANEL_WIDTH] {
     let mut amplitudes = [0u32; PANEL_WIDTH];
