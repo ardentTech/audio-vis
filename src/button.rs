@@ -15,9 +15,7 @@ impl<'a> Debouncer<'a> {
         loop {
             let l1 = self.input.get_level();
 
-            // TODO how to make this more abstract?
             self.input.wait_for_falling_edge().await;
-
             Timer::after(self.debounce).await;
 
             let l2 = self.input.get_level();

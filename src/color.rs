@@ -70,7 +70,7 @@ impl From<u8> for Color {
     }
 }
 
-pub(crate) static LINEAR_INTERPOLATION: [[[Rgb888; 32]; 12]; 12] = [
+pub(crate) static LERP: [[[Rgb888; 32]; 12]; 12] = [
     [
         RED_TO_RED,
         RED_TO_ORANGE,

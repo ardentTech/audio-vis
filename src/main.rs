@@ -7,37 +7,34 @@ mod colors;
 mod encoder;
 mod button;
 mod viz;
+mod user_input;
+mod mic;
+mod event;
 
 use core::cell::RefCell;
 use defmt::{debug, unwrap};
 #[allow(unused_imports)]
 use {defmt_rtt as _, panic_probe as _};
 use embassy_executor::Spawner;
-use embassy_rp::adc::{self, Adc, Async, Channel, Config};
-use embassy_rp::{bind_interrupts, clocks, pac, pio, Peri, aon_timer};
+use embassy_rp::adc::{self, Adc, Channel, Config};
+use embassy_rp::{bind_interrupts, pio, aon_timer};
 use embassy_rp::aon_timer::{AlarmWakeMode, AonTimer, ClockSource};
 use embassy_rp::gpio::{Input, Pull};
 use embassy_rp::interrupt::typelevel::Handler;
-use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0, TRNG};
+use embassy_rp::peripherals::{PIO0};
 use embassy_rp::pio::Pio;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel;
 use embassy_sync::signal::Signal;
 use embassy_time::Duration;
 use microfft::Complex32;
-use rp_hub75::{on_dma_irq, Hub75Pins16, Hub75, Hub75Config, hub75_descriptors};
-use crate::button::Debouncer;
+use rp_hub75::{on_dma_irq, Hub75Pins16};
 use crate::color::Color;
-use crate::display::{Fb, PANEL_CLOCK_HZ, PANEL_WIDTH};
-use crate::encoder::{Direction, RotaryEncoder};
+use crate::display::{display_task, PANEL_WIDTH};
+use crate::event::{Event, EVENT_CHANNEL};
+use crate::mic::{samples_processing_task, samples_read_task};
+use crate::user_input::{button_task, encoder_task, UserInput};
 use crate::viz::Viz;
-
-#[derive(Clone, Copy, Debug)]
-enum Pec11 {
-    Right,
-    Left,
-}
 
 /// The driver's frame-boundary work, in the DMA interrupt.
 struct DmaIrqHandler;
@@ -48,17 +45,6 @@ impl Handler<embassy_rp::interrupt::typelevel::DMA_IRQ_0> for DmaIrqHandler {
     }
 }
 
-
-/// A `'static` place for a value, for the driver's `&'static mut` framebuffers.
-macro_rules! mk_static {
-    ($t:ty,$val:expr) => {{
-        static STATIC_CELL: static_cell::StaticCell<$t> = static_cell::StaticCell::new();
-        #[deny(unused_attributes)]
-        let x = STATIC_CELL.uninit().write($val);
-        x
-    }};
-}
-
 const ADC_RESOLUTION: i32 = 4096;
 const MIC_SAMPLE_BLOCK_SIZE: usize = PANEL_WIDTH * 2;
 const READS_PER_SAMPLE: usize = 96;
@@ -67,17 +53,6 @@ const READS_PER_SAMPLE: usize = 96;
 struct ProcessSamples([f32; MIC_SAMPLE_BLOCK_SIZE]);
 struct DrawSamples([Complex32; PANEL_WIDTH]);
 
-
-enum Event {
-    ButtonPressed(Pec11),
-    EncoderRotatedCW(Pec11),
-    EncoderRotatedCCW(Pec11),
-    SamplesRead([f32; MIC_SAMPLE_BLOCK_SIZE]),
-    SamplesProcessed([Complex32; PANEL_WIDTH]),
-}
-
-/// Channel for events from worker tasks to the orchestrator
-static EVENT_CHANNEL: channel::Channel<CriticalSectionRawMutex, Event, 10> = channel::Channel::new();
 static PROCESS_SAMPLES_HANDLER: Signal<CriticalSectionRawMutex, ProcessSamples> = Signal::new();
 static DRAW_AMPLITUDES_HANDLER: Signal<CriticalSectionRawMutex, DrawSamples> = Signal::new();
 static VIS: Mutex<CriticalSectionRawMutex, RefCell<Option<Viz>>> = Mutex::new(RefCell::new(None));
@@ -87,85 +62,7 @@ bind_interrupts!(struct Irqs {
     DMA_IRQ_0 => DmaIrqHandler;
     PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
     POWMAN_IRQ_TIMER => aon_timer::InterruptHandler;
-    TRNG_IRQ => embassy_rp::trng::InterruptHandler<TRNG>;
 });
-
-#[embassy_executor::task]
-async fn samples_read_task(
-    mut adc: Adc<'static, Async>,
-    mut adc_channel: Channel<'static>,
-) {
-    debug!("samples_read_task");
-    let sender = EVENT_CHANNEL.sender();
-    let mut samples = [0.0; MIC_SAMPLE_BLOCK_SIZE];
-
-    loop {
-        for i in 0..MIC_SAMPLE_BLOCK_SIZE {
-            let mut sum = 0.0f32;
-            for _ in 0..READS_PER_SAMPLE {
-                sum += adc.read(&mut adc_channel).await.unwrap() as f32;
-            }
-            samples[i] = sum / READS_PER_SAMPLE as f32;
-        }
-        sender.send(Event::SamplesRead(samples)).await;
-        samples = [0.0; MIC_SAMPLE_BLOCK_SIZE];
-    }
-}
-
-#[embassy_executor::task]
-async fn samples_processing_task() {
-    debug!("samples_processing_task");
-    let sender = EVENT_CHANNEL.sender();
-
-    loop {
-        let mut samples = PROCESS_SAMPLES_HANDLER.wait().await;
-        let spectrum = microfft::real::rfft_128(&mut samples.0);
-        spectrum[0].re = 0.0;
-        sender.send(Event::SamplesProcessed(*spectrum)).await;
-    }
-}
-
-#[embassy_executor::task]
-async fn display_task(
-    pio: Pio<'static, PIO0>,
-    pins: Hub75Pins16,
-    dma_ch0: Peri<'static, DMA_CH0>,
-    dma_ch1: Peri<'static, DMA_CH1>,
-) {
-    debug!("display_task");
-
-    // One framebuffer is the panel's at any moment and the other is this loop's;
-    // a swap exchanges them.
-    let fb0: &'static mut Fb = mk_static!(Fb, Fb::new());
-    let fb1: &'static mut Fb = mk_static!(Fb, Fb::new());
-
-    let hub75 = Hub75::new(
-        pio,
-        dma_ch0,
-        dma_ch1,
-        pins,
-        clocks::clk_sys_freq(),
-        Hub75Config::new(pac::Interrupt::DMA_IRQ_0).with_panel_clock_hz(PANEL_CLOCK_HZ),
-        fb0,
-        hub75_descriptors!(Fb),
-    )
-        .expect("failed to start the panel");
-
-    let mut fb = fb1;
-
-    loop {
-        let samples = DRAW_AMPLITUDES_HANDLER.wait().await;
-        VIS.lock(|v| v.borrow_mut().as_mut().unwrap().render(fb, samples.0) );
-
-        match hub75.swap(fb) {
-            Ok(mut swap) => {
-                swap.wait_for_done().await;
-                fb = swap.wait();
-            }
-            Err((_error, returned)) => fb = returned,
-        }
-    }
-}
 
 #[embassy_executor::task]
 async fn orchestration_task(mut aon: AonTimer<'static>) {
@@ -182,32 +79,32 @@ async fn orchestration_task(mut aon: AonTimer<'static>) {
 
                 let color = Color::from((aon.now() % Color::count() as u64) as u8);
                 match pec11 {
-                    Pec11::Right => {
+                    UserInput::RightEncoder => {
                         debug!("right PEC11 pressed");
                         VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_b(color))
                     },
-                    Pec11::Left => {
+                    UserInput::LeftEncoder => {
                         debug!("left PEC11 pressed");
                         VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_a(color))
                     },
                 }
             },
             Event::EncoderRotatedCW(pec11) => match pec11 {
-                Pec11::Right => {
+                UserInput::RightEncoder => {
                     debug!("right PEC11 rotated CW");
                     VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_b_next())
                 },
-                Pec11::Left => {
+                UserInput::LeftEncoder => {
                     debug!("left PEC11 rotated CW");
                     VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_a_next())
                 },
             }
             Event::EncoderRotatedCCW(pec11) => match pec11 {
-                Pec11::Right => {
+                UserInput::RightEncoder => {
                     debug!("right PEC11 rotated CCW");
                     VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_b_prev())
                 },
-                Pec11::Left => {
+                UserInput::LeftEncoder => {
                     debug!("left PEC11 rotated CCW");
                     VIS.lock(|v| v.borrow_mut().as_mut().unwrap().set_a_prev())
                 },
@@ -217,48 +114,6 @@ async fn orchestration_task(mut aon: AonTimer<'static>) {
             }
             Event::SamplesProcessed(samples) => {
                 DRAW_AMPLITUDES_HANDLER.signal(DrawSamples(samples));
-            }
-        }
-    }
-}
-
-#[embassy_executor::task(pool_size = 2)]
-async fn button_task(
-    input: Input<'static>,
-    debounce_duration: Duration,
-    button: Pec11
-) {
-    debug!("button_task");
-    let mut btn = Debouncer::new(input, debounce_duration);
-    let sender = EVENT_CHANNEL.sender();
-
-    loop {
-        btn.debounce().await;
-        sender.send(Event::ButtonPressed(button)).await;
-    }
-}
-
-// TODO can button_task and encoder_task be combined?
-
-#[embassy_executor::task(pool_size = 2)]
-async fn encoder_task(
-    clk: Input<'static>,
-    data: Input<'static>,
-    pec11: Pec11
-) {
-    debug!("encoder_task");
-    let mut rot_enc = RotaryEncoder::new(clk, data);
-    let sender = EVENT_CHANNEL.sender();
-
-    loop {
-        if let Some(dir) = rot_enc.read_with_debounce().await {
-            match dir {
-                Direction::Clockwise => {
-                    sender.send(Event::EncoderRotatedCW(pec11)).await;
-                },
-                Direction::CounterClockwise => {
-                    sender.send(Event::EncoderRotatedCCW(pec11)).await;
-                },
             }
         }
     }
@@ -296,10 +151,10 @@ async fn main(spawner: Spawner) {
     spawner.spawn(unwrap!(samples_read_task(adc, pin)));
 
     // rotary encoders
-    spawner.spawn(encoder_task(Input::new(p.PIN_16, Pull::Up), Input::new(p.PIN_17, Pull::Up), Pec11::Right).unwrap());
-    spawner.spawn(encoder_task(Input::new(p.PIN_18, Pull::Up), Input::new(p.PIN_19, Pull::Up), Pec11::Left).unwrap());
+    spawner.spawn(encoder_task(Input::new(p.PIN_16, Pull::Up), Input::new(p.PIN_17, Pull::Up), UserInput::RightEncoder).unwrap());
+    spawner.spawn(encoder_task(Input::new(p.PIN_18, Pull::Up), Input::new(p.PIN_19, Pull::Up), UserInput::LeftEncoder).unwrap());
 
     // push buttons
-    spawner.spawn(button_task(Input::new(p.PIN_20, Pull::Up), Duration::from_millis(20), Pec11::Right).unwrap());
-    spawner.spawn(button_task(Input::new(p.PIN_21, Pull::Up), Duration::from_millis(20), Pec11::Left).unwrap());
+    spawner.spawn(button_task(Input::new(p.PIN_20, Pull::Up), Duration::from_millis(20), UserInput::RightEncoder).unwrap());
+    spawner.spawn(button_task(Input::new(p.PIN_21, Pull::Up), Duration::from_millis(20), UserInput::LeftEncoder).unwrap());
 }

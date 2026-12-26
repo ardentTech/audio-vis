@@ -2,7 +2,7 @@ use embedded_graphics::geometry::Point;
 use enum_iterator::{next_cycle, previous_cycle};
 use microfft::Complex32;
 use crate::ADC_RESOLUTION;
-use crate::color::{Color, LINEAR_INTERPOLATION};
+use crate::color::{Color, LERP};
 use crate::display::{Fb, PANEL_HEIGHT, PANEL_WIDTH};
 use crate::viz::VizStyle::FullHeightAmplitude;
 
@@ -35,7 +35,7 @@ impl VizStyle {
             FullHeightAmplitude => {
                 // TODO can abstract away the next two lines?
                 let amplitudes = calc_amplitudes(samples, PANEL_HEIGHT as i32);
-                let colors = LINEAR_INTERPOLATION[a as usize][b as usize];
+                let colors = LERP[a as usize][b as usize];
                 fb.erase();
 
                 for (col, v) in amplitudes.iter().enumerate() {

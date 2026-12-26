@@ -31,7 +31,6 @@ impl <'a> RotaryEncoder<'a> {
         select(self.clk.wait_for_any_edge(), self.data.wait_for_any_edge()).await;
 
         self.prev_next <<= 2;
-        // TODO try switching clk and data line wires
         if self.clk.is_high() {
             self.prev_next |= 0x02;
         }
