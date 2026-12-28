@@ -7,11 +7,10 @@ mod orchestration;
 mod mic;
 
 use crate::display::tasks::{display_controller, display_task};
-use crate::orchestration::tasks::orchestration_task;
+use crate::orchestration::tasks::event_bus;
 use controls::tasks::{Control, button_task, encoder_task};
 use defmt::unwrap;
-use display::tasks::{DmaIrqHandler, Hub75Pins16, VIS};
-use display::viz::Viz;
+use display::tasks::{DmaIrqHandler, Hub75Pins16};
 use embassy_executor::Spawner;
 use embassy_rp::adc::{self, Adc, Channel, Config};
 use embassy_rp::aon_timer::{AlarmWakeMode, AonTimer, ClockSource};
@@ -36,15 +35,13 @@ bind_interrupts!(struct Irqs {
 async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
 
-    VIS.lock(|v| v.borrow_mut().replace(Viz::default()));
-
     let config = aon_timer::Config {
         clock_source: ClockSource::Xosc,
         clock_freq_khz: 12000,
         alarm_wake_mode: AlarmWakeMode::WfiOnly,
     };
     let aon = AonTimer::new(p.POWMAN, Irqs, config);
-    spawner.spawn(unwrap!(orchestration_task(aon)));
+    spawner.spawn(unwrap!(event_bus(aon)));
 
     // The PIO is built first: embassy makes a PIO pin from it.
     let mut pio = Pio::new(p.PIO0, Irqs);
