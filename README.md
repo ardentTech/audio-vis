@@ -2,8 +2,8 @@
 
 ### Firmware
 
-- Core 0: adc conversion, user input
-- Core 1: display
+- Core 0: display
+- Core 1: event bus, adc conversion, user input
 
 ### Hardware
 
