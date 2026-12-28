@@ -12,8 +12,11 @@ use microfft::Complex32;
 use rp_hub75::framebuffer::bitplane::plain::DmaFrameBuffer;
 use rp_hub75::framebuffer::compute_rows;
 pub(crate) use rp_hub75::{Hub75, Hub75Config, Hub75Pins16, hub75_descriptors, on_dma_irq};
+use static_cell::StaticCell;
+use crate::display::msg::{Msg, MSG_BUS};
 
-pub(crate) struct DrawSamples(pub [Complex32; PANEL_WIDTH]);
+//pub(crate) struct DrawSamples(pub [Complex32; PANEL_WIDTH]);
+pub(crate) type Samples = [Complex32; PANEL_WIDTH];
 
 pub(crate) struct DmaIrqHandler;
 impl Handler<embassy_rp::interrupt::typelevel::DMA_IRQ_0> for DmaIrqHandler {
@@ -23,7 +26,7 @@ impl Handler<embassy_rp::interrupt::typelevel::DMA_IRQ_0> for DmaIrqHandler {
 }
 
 pub(crate) static VIS: Mutex<CriticalSectionRawMutex, RefCell<Option<Viz>>> = Mutex::new(RefCell::new(None));
-pub(crate) static DRAW_AMPLITUDES_HANDLER: Signal<CriticalSectionRawMutex, DrawSamples> = Signal::new();
+static DRAW_AMPLITUDES_HANDLER: Signal<CriticalSectionRawMutex, Samples> = Signal::new();
 
 /// The panel this example is wired to: 64×64, 1/32 scan.
 pub(crate) const PANEL_WIDTH: usize = 64;
@@ -33,18 +36,25 @@ const NROWS: usize = compute_rows(PANEL_HEIGHT);
 /// Six planes: 63 panel scans a frame, where eight flickers.
 const PLANES: usize = 6;
 
-pub(crate) const PANEL_CLOCK_HZ: u32 = 10_000_000;
+const PANEL_CLOCK_HZ: u32 = 10_000_000;
 
 pub(crate) type Fb = DmaFrameBuffer<NROWS, PANEL_WIDTH, PLANES>;
 
-/// A `'static` place for a value, for the driver's `&'static mut` framebuffers.
-macro_rules! mk_static {
-    ($t:ty,$val:expr) => {{
-        static STATIC_CELL: static_cell::StaticCell<$t> = static_cell::StaticCell::new();
-        #[deny(unused_attributes)]
-        let x = STATIC_CELL.uninit().write($val);
-        x
-    }};
+static FB0: StaticCell<Fb> = StaticCell::new();
+static FB1: StaticCell<Fb> = StaticCell::new();
+
+#[embassy_executor::task]
+pub(crate) async fn display_controller() {
+    debug!("display_controller");
+    let receiver = MSG_BUS.receiver();
+
+    loop {
+        match receiver.receive().await {
+            Msg::Render(samples) => {
+                DRAW_AMPLITUDES_HANDLER.signal(samples);
+            }
+        }
+    }
 }
 
 #[embassy_executor::task]
@@ -58,8 +68,8 @@ pub(crate) async fn display_task(
 
     // One framebuffer is the panel's at any moment and the other is this loop's;
     // a swap exchanges them.
-    let fb0: &'static mut Fb = mk_static!(Fb, Fb::new());
-    let fb1: &'static mut Fb = mk_static!(Fb, Fb::new());
+    let fb0 = FB0.init(Fb::new());
+    let fb1 = FB1.init(Fb::new());
 
     let hub75 = Hub75::new(
         pio,
@@ -77,7 +87,7 @@ pub(crate) async fn display_task(
 
     loop {
         let samples = DRAW_AMPLITUDES_HANDLER.wait().await;
-        VIS.lock(|v| v.borrow_mut().as_mut().unwrap().render(fb, samples.0) );
+        VIS.lock(|v| v.borrow_mut().as_mut().unwrap().render(fb, samples) );
 
         match hub75.swap(fb) {
             Ok(mut swap) => {

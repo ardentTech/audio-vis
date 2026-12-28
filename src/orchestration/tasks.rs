@@ -1,15 +1,18 @@
 use crate::controls::tasks::Control;
 use crate::display::colors::Color;
-use crate::display::tasks::{DrawSamples, DRAW_AMPLITUDES_HANDLER, VIS};
-use crate::orchestration::event::{EVENT_CHANNEL, Event};
+use crate::display::tasks::VIS;
+use crate::orchestration::event::{EVENT_BUS, Event};
 use defmt::debug;
 use embassy_rp::aon_timer::AonTimer;
+use crate::display::msg::Msg::Render;
+use crate::display::msg::MSG_BUS;
 use crate::mic::tasks::{ProcessSamples, PROCESS_SAMPLES_HANDLER};
 
 #[embassy_executor::task]
 pub(crate) async fn orchestration_task(mut aon: AonTimer<'static>) {
     debug!("orchestration_task");
-    let receiver = EVENT_CHANNEL.receiver();
+    let receiver = EVENT_BUS.receiver();
+    let display_msg_bus = MSG_BUS.sender();
 
     // start counter so it can be used for selecting random transitions on btn press
     aon.set_counter(0);
@@ -55,7 +58,8 @@ pub(crate) async fn orchestration_task(mut aon: AonTimer<'static>) {
                 PROCESS_SAMPLES_HANDLER.signal(ProcessSamples(samples));
             }
             Event::SamplesProcessed(samples) => {
-                DRAW_AMPLITUDES_HANDLER.signal(DrawSamples(samples));
+                //DRAW_AMPLITUDES_HANDLER.signal(samples);
+                display_msg_bus.send(Render(samples)).await;
             }
         }
     }

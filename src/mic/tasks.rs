@@ -3,7 +3,7 @@ use embassy_rp::adc::{Adc, Async, Channel};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use crate::display::tasks::PANEL_WIDTH;
-use crate::orchestration::event::{Event, EVENT_CHANNEL};
+use crate::orchestration::event::{Event, EVENT_BUS};
 
 pub(crate) const ADC_RESOLUTION: i32 = 4096;
 pub(crate) static PROCESS_SAMPLES_HANDLER: Signal<CriticalSectionRawMutex, ProcessSamples> = Signal::new();
@@ -18,7 +18,7 @@ pub(crate) async fn samples_read_task(
     mut adc_channel: Channel<'static>,
 ) {
     debug!("samples_read_task");
-    let sender = EVENT_CHANNEL.sender();
+    let sender = EVENT_BUS.sender();
     let mut samples = [0.0; MIC_SAMPLE_BLOCK_SIZE];
 
     loop {
@@ -38,7 +38,7 @@ pub(crate) async fn samples_read_task(
 #[embassy_executor::task]
 pub(crate) async fn samples_processing_task() {
     debug!("samples_processing_task");
-    let sender = EVENT_CHANNEL.sender();
+    let sender = EVENT_BUS.sender();
 
     loop {
         let mut samples = PROCESS_SAMPLES_HANDLER.wait().await;

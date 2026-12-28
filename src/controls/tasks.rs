@@ -1,6 +1,6 @@
 use crate::controls::button::Debouncer;
 use crate::controls::encoder::{Direction, RotaryEncoder};
-use crate::{EVENT_CHANNEL, Event};
+use crate::{EVENT_BUS, Event};
 use defmt::debug;
 use embassy_rp::gpio::Input;
 use embassy_time::Duration;
@@ -19,7 +19,7 @@ pub(crate) async fn button_task(
 ) {
     debug!("button_task");
     let mut btn = Debouncer::new(input, debounce_duration);
-    let sender = EVENT_CHANNEL.sender();
+    let sender = EVENT_BUS.sender();
 
     loop {
         btn.debounce().await;
@@ -35,7 +35,7 @@ pub(crate) async fn encoder_task(
 ) {
     debug!("encoder_task");
     let mut rot_enc = RotaryEncoder::new(clk, data);
-    let sender = EVENT_CHANNEL.sender();
+    let sender = EVENT_BUS.sender();
 
     loop {
         if let Some(dir) = rot_enc.read_with_debounce().await {

@@ -6,7 +6,7 @@ mod display;
 mod orchestration;
 mod mic;
 
-use crate::display::tasks::display_task;
+use crate::display::tasks::{display_controller, display_task};
 use crate::orchestration::tasks::orchestration_task;
 use controls::tasks::{Control, button_task, encoder_task};
 use defmt::unwrap;
@@ -20,7 +20,7 @@ use embassy_rp::peripherals::PIO0;
 use embassy_rp::pio::Pio;
 use embassy_rp::{aon_timer, bind_interrupts, pio};
 use embassy_time::Duration;
-use orchestration::event::{EVENT_CHANNEL, Event};
+use orchestration::event::{EVENT_BUS, Event};
 #[allow(unused_imports)]
 use {defmt_rtt as _, panic_probe as _};
 use crate::mic::tasks::{samples_processing_task, samples_read_task};
@@ -56,6 +56,7 @@ async fn main(spawner: Spawner) {
         p.PIN_12, p.PIN_13, p.PIN_11,
     );
 
+    spawner.spawn(unwrap!(display_controller()));
     spawner.spawn(unwrap!(display_task(pio, pins, p.DMA_CH0, p.DMA_CH1)));
     spawner.spawn(unwrap!(samples_processing_task()));
 

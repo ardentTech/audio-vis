@@ -14,4 +14,4 @@ pub(crate) enum Event {
 }
 
 /// Channel for events from worker tasks to the orchestrator
-pub(crate) static EVENT_CHANNEL: channel::Channel<CriticalSectionRawMutex, Event, 10> = channel::Channel::new();
+pub(crate) static EVENT_BUS: channel::Channel<CriticalSectionRawMutex, Event, 10> = channel::Channel::new();
