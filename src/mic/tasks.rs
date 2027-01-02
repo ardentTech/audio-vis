@@ -1,12 +1,12 @@
 use crate::mic::MIC_SAMPLE_BLOCK_SIZE;
-use crate::mic::types::Samples;
+use crate::mic::types::RawSamples;
 use crate::orchestration::event::{EVENT_BUS, Event};
 use defmt::debug;
 use embassy_rp::adc::{Adc, Async, Channel};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 
-pub(crate) static PROCESS_SAMPLES_HANDLER: Signal<CriticalSectionRawMutex, Samples> = Signal::new();
+pub(crate) static PROCESS_SAMPLES_HANDLER: Signal<CriticalSectionRawMutex, RawSamples> = Signal::new();
 const READS_PER_SAMPLE: usize = 96;
 
 #[embassy_executor::task]

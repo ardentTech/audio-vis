@@ -53,10 +53,13 @@ pub(crate) async fn event_bus(mut aon: AonTimer<'static>) {
                 },
             }
             Event::SamplesRead(samples) => {
+                debug!("samples read");
+                // TODO need abstraction in front of this?
                 PROCESS_SAMPLES_HANDLER.signal(samples);
             }
             Event::SamplesProcessed(samples) => {
-                // TODO need abstraction in front of embassy Channel?
+                debug!("sample processed");
+                // TODO need abstraction in front of this?
                 display_msg_bus.send(Render(samples)).await;
             }
         }
